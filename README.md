@@ -14,10 +14,12 @@ at the system level, so every text field gets it.
 
 ## Platforms
 
-| Platform | Status | Folder |
-|----------|--------|--------|
-| macOS 14+ | ✅ Available | [`macos/`](macos/) |
-| Windows | 🗓️ Planned | — |
+| Platform | Status | Speech engine | Default shortcut | Folder |
+|----------|--------|---------------|------------------|--------|
+| macOS 14+ | ✅ Available | Apple Speech | ⌃⌥Space | [`macos/`](macos/) |
+| Windows 10/11 | 🧪 Early (untested) | Whisper (local) | Ctrl + Alt + Space | [`windows/`](windows/) |
+
+On both platforms you can pick your own shortcut from the app's menu.
 
 ## Quick start (macOS)
 
@@ -30,6 +32,19 @@ cp -R build/JustTalk.app /Applications/ && open /Applications/JustTalk.app
 
 Then hold **⌃⌥Space** (Control + Option + Space) and talk.
 See [`macos/README.md`](macos/README.md) for permissions and customization.
+
+## Quick start (Windows)
+
+With the [.NET 10 SDK](https://dotnet.microsoft.com/download) installed:
+
+```powershell
+git clone https://github.com/edouardpagnier/justtalk.git
+cd justtalk\windows
+dotnet publish -c Release -r win-x64 --self-contained true -o ..\build\windows
+..\build\windows\JustTalk.exe
+```
+
+Then hold **Ctrl + Alt + Space** and talk. See [`windows/README.md`](windows/README.md) for details.
 
 ## License
 

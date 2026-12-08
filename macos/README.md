@@ -6,7 +6,11 @@ A menu bar app: **hold ⌃⌥Space, talk, release**, and the transcribed text is
 
 - Transcription with Apple's Speech framework: no API key, nothing to download.
 - Microphone icon in the menu bar (turns red while listening).
-- Menu: language (Français / English), auto-submit with Return, shortcut to Accessibility settings.
+- Menu:
+  - **Change the shortcut** (click, press your combo, done)
+  - Language: Français / English
+  - Auto-submit with Return
+  - Shortcut to Accessibility settings
 - Your clipboard is restored after pasting.
 - Diagnostic log: `~/Library/Logs/JustTalk.log`.
 
@@ -41,10 +45,11 @@ To start JustTalk at login: System Settings → General → Login Items → add 
 
 ## Customize
 
-Everything lives in `Sources/main.swift`:
+The shortcut is set from the menu bar: **Changer le raccourci…**. It needs ⌃, ⌥ or ⌘
+(or an F1–F19 key). If another app already uses the combo, JustTalk tells you.
 
-- **Shortcut**: `HotKey(keyCode: UInt32(kVK_Space), modifiers: UInt32(controlKey | optionKey))`
-  in `applicationDidFinishLaunching`.
+The rest lives in `Sources/main.swift`:
+
 - **Technical vocabulary**: `contextualStrings` in `Dictation.start()` helps recognize terms
   (project names, libraries…).
 - **Languages**: `Settings.languages`.
