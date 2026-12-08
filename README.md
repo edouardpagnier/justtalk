@@ -1,3 +1,5 @@
+<p align="center"><img src="macos/Resources/AppIcon.png" width="128" alt="JustTalk icon"></p>
+
 # JustTalk
 
 **Hold a key, talk, and your words are typed anywhere.**

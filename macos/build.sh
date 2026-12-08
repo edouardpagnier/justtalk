@@ -13,6 +13,8 @@ swiftc -O -swift-version 5 \
   Sources/main.swift -o "$APP/Contents/MacOS/JustTalk"
 
 cp Info.plist "$APP/Contents/Info.plist"
+mkdir -p "$APP/Contents/Resources"
+cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 codesign --force --sign - "$APP"
 
 echo "OK : $APP"
