@@ -263,14 +263,208 @@ final class ShortcutWindowController: NSObject, NSWindowDelegate {
     }
 }
 
-// MARK: - Reconnaissance vocale (Apple Speech, sur l'appareil)
+
+// MARK: - Problèmes affichés à l'utilisateur
+
+enum Problem: Equatable {
+    case micDenied
+    case speechDenied
+    case accessibilityMissing
+    case copiedOnly                 // texte reconnu mais pas collé (Accessibilité manquante)
+    case dictationDisabled          // Siri / Dictée désactivés dans Réglages Système
+    case recognizerUnavailable(String)
+    case noSpeech
+    case silentMic
+    case hotkeyTaken(String)
+    case failed(String)
+
+    /// Un problème persistant garde l'icône en alerte jusqu'à ce qu'il soit réglé.
+    var isPersistent: Bool {
+        switch self {
+        case .micDenied, .speechDenied, .accessibilityMissing, .hotkeyTaken: return true
+        default: return false
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .micDenied: return "Micro non autorisé"
+        case .speechDenied: return "Reconnaissance vocale non autorisée"
+        case .accessibilityMissing: return "Collage automatique impossible"
+        case .copiedOnly: return "Texte copié, mais pas collé"
+        case .dictationDisabled: return "Dictée désactivée sur ce Mac"
+        case .recognizerUnavailable: return "Reconnaissance indisponible"
+        case .noSpeech: return "Je n'ai rien entendu"
+        case .silentMic: return "Le micro ne capte aucun son"
+        case .hotkeyTaken: return "Raccourci indisponible"
+        case .failed: return "La dictée a échoué"
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .micDenied:
+            return "JustTalk n'a pas accès au micro. Autorise-le dans Réglages Système → Confidentialité et sécurité → Micro."
+        case .speechDenied:
+            return "Autorise JustTalk dans Réglages Système → Confidentialité et sécurité → Reconnaissance vocale."
+        case .accessibilityMissing:
+            return "JustTalk a besoin de l'autorisation Accessibilité pour coller le texte. Si tu viens de l'accorder, relance JustTalk."
+        case .copiedOnly:
+            return "Colle-le avec ⌘V. Pour le collage automatique, autorise JustTalk dans Accessibilité, puis relance-le."
+        case .dictationDisabled:
+            return "Active la dictée dans Réglages Système → Clavier → Dictée, puis réessaie."
+        case .recognizerUnavailable(let lang):
+            return "La reconnaissance pour « \(lang) » n'est pas disponible pour le moment (réseau ou modèle manquant)."
+        case .noSpeech:
+            return "Garde le raccourci enfoncé pendant toute ta phrase, et ne relâche qu'à la fin."
+        case .silentMic:
+            return "Le son reçu est vide. Vérifie l'entrée choisie dans Réglages Système → Son → Entrée."
+        case .hotkeyTaken(let label):
+            return "\(label) est déjà utilisé par macOS ou une autre appli. Choisis une autre combinaison."
+        case .failed(let message):
+            return message
+        }
+    }
+}
+
+// MARK: - Bulle d'alerte sous l'icône du micro
+
+/// Panneau qui ne vole pas le focus : l'appli où tu tapes reste active.
+final class BubblePanel: NSPanel {
+    override var canBecomeKey: Bool { true }
+}
+
+final class Bubble {
+    struct Action { let title: String; let handler: () -> Void }
+
+    private var panel: BubblePanel?
+    private var hideTimer: Timer?
+
+    func show(_ problem: Problem, actions: [Action], under button: NSStatusBarButton?, autoHide: TimeInterval?) {
+        hide()
+        let width: CGFloat = 320
+
+        let icon = NSImageView(image: NSImage(systemSymbolName: "exclamationmark.triangle.fill",
+                                              accessibilityDescription: nil) ?? NSImage())
+        icon.contentTintColor = .systemOrange
+        icon.symbolConfiguration = .init(pointSize: 20, weight: .semibold)
+
+        let title = NSTextField(labelWithString: problem.title)
+        title.font = .boldSystemFont(ofSize: 13)
+        let detail = NSTextField(wrappingLabelWithString: problem.detail)
+        detail.font = .systemFont(ofSize: 12)
+        detail.textColor = .secondaryLabelColor
+        detail.preferredMaxLayoutWidth = width - 72
+
+        let texts = NSStackView(views: [title, detail])
+        texts.orientation = .vertical
+        texts.alignment = .leading
+        texts.spacing = 4
+
+        let top = NSStackView(views: [icon, texts])
+        top.alignment = .top
+        top.spacing = 10
+
+        var buttons: [NSView] = [NSView()] // espace flexible à gauche
+        for (i, action) in actions.enumerated() {
+            let b = ClosureButton(title: action.title) { [weak self] in self?.hide(); action.handler() }
+            if i == 0 { b.keyEquivalent = "\r" }
+            buttons.append(b)
+        }
+        buttons.append(ClosureButton(title: "OK") { [weak self] in self?.hide() })
+        let row = NSStackView(views: buttons)
+        row.spacing = 8
+
+        let stack = NSStackView(views: [top, row])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 12
+        stack.edgeInsets = NSEdgeInsets(top: 14, left: 14, bottom: 12, right: 14)
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        row.widthAnchor.constraint(equalTo: stack.widthAnchor, constant: -28).isActive = true
+
+        let background = NSVisualEffectView()
+        background.material = .popover
+        background.state = .active
+        background.wantsLayer = true
+        background.layer?.cornerRadius = 12
+        background.layer?.masksToBounds = true
+        background.addSubview(stack)
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: background.leadingAnchor),
+            stack.trailingAnchor.constraint(equalTo: background.trailingAnchor),
+            stack.topAnchor.constraint(equalTo: background.topAnchor),
+            stack.bottomAnchor.constraint(equalTo: background.bottomAnchor),
+            stack.widthAnchor.constraint(equalToConstant: width),
+        ])
+        let size = background.fittingSize
+
+        let p = BubblePanel(contentRect: NSRect(origin: .zero, size: size),
+                            styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        p.isOpaque = false
+        p.backgroundColor = .clear
+        p.hasShadow = true
+        p.level = .statusBar
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
+        p.contentView = background
+
+        // Juste sous l'icône du micro, sans déborder de l'écran.
+        if let win = button?.window, let screen = win.screen ?? NSScreen.main {
+            let anchor = win.frame
+            var x = anchor.midX - size.width / 2
+            x = min(max(x, screen.visibleFrame.minX + 8), screen.visibleFrame.maxX - size.width - 8)
+            p.setFrameOrigin(NSPoint(x: x, y: anchor.minY - size.height - 6))
+        } else {
+            p.center()
+        }
+        p.orderFrontRegardless()
+        panel = p
+
+        if let autoHide {
+            hideTimer = Timer.scheduledTimer(withTimeInterval: autoHide, repeats: false) { [weak self] _ in self?.hide() }
+        }
+    }
+
+    func hide() {
+        hideTimer?.invalidate()
+        hideTimer = nil
+        panel?.orderOut(nil)
+        panel = nil
+    }
+}
+
+/// NSButton avec une closure (plus simple que target/action pour la bulle).
+final class ClosureButton: NSButton {
+    private var handler: () -> Void = {}
+    convenience init(title: String, handler: @escaping () -> Void) {
+        self.init(frame: .zero)
+        self.title = title
+        self.bezelStyle = .rounded
+        self.handler = handler
+        self.target = self
+        self.action = #selector(fire)
+    }
+    @objc private func fire() { handler() }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+}
+
+// MARK: - Reconnaissance vocale (Apple Speech)
 
 final class Dictation {
+    struct Outcome { let text: String; let error: Error?; let peak: Float; let buffers: Int }
+
+    enum StartError: Error {
+        case micDenied, speechDenied, recognizerUnavailable(String), engine(String)
+    }
+
     private let engine = AVAudioEngine()
     private var request: SFSpeechAudioBufferRecognitionRequest?
     private var task: SFSpeechRecognitionTask?
     private var latestText = ""
-    private var finish: ((String) -> Void)?
+    private var lastError: Error?
+    private var peak: Float = 0
+    private var buffers = 0
+    private var finish: ((Outcome) -> Void)?
     private(set) var isRecording = false
 
     func start() throws {
@@ -280,18 +474,15 @@ final class Dictation {
         log("start: langue=\(Settings.language) speechAuth=\(speechAuth.rawValue) micAuth=\(micAuth.rawValue) (3 = autorisé) accessibilité=\(AXIsProcessTrusted())")
         guard speechAuth == .authorized else {
             SFSpeechRecognizer.requestAuthorization { s in log("autorisation reconnaissance vocale -> \(s.rawValue)") }
-            throw NSError(domain: "JustTalk", code: 2,
-                          userInfo: [NSLocalizedDescriptionKey: "Reconnaissance vocale non autorisée"])
+            throw StartError.speechDenied
         }
         guard micAuth == .authorized else {
             AVCaptureDevice.requestAccess(for: .audio) { ok in log("autorisation micro -> \(ok)") }
-            throw NSError(domain: "JustTalk", code: 3,
-                          userInfo: [NSLocalizedDescriptionKey: "Micro non autorisé"])
+            throw StartError.micDenied
         }
         guard let recognizer = SFSpeechRecognizer(locale: Locale(identifier: Settings.language)),
               recognizer.isAvailable else {
-            throw NSError(domain: "JustTalk", code: 1,
-                          userInfo: [NSLocalizedDescriptionKey: "Reconnaissance indisponible pour \(Settings.language)"])
+            throw StartError.recognizerUnavailable(Settings.language)
         }
         let req = SFSpeechAudioBufferRecognitionRequest()
         req.shouldReportPartialResults = true
@@ -303,41 +494,53 @@ final class Dictation {
                                  "commit", "pull request", "refactor", "API", "JSON", "endpoint"]
         request = req
         latestText = ""
+        lastError = nil
+        peak = 0
+        buffers = 0
 
         let input = engine.inputNode
         let format = input.outputFormat(forBus: 0)
         log("format micro : \(format)")
+        guard format.sampleRate > 0, format.channelCount > 0 else {
+            throw StartError.engine("Aucune entrée audio disponible. Branche ou choisis un micro dans Réglages Système → Son.")
+        }
         input.removeTap(onBus: 0)
-        var peak: Float = 0
-        var buffers = 0
-        input.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+        input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
+            guard let self else { return }
             req.append(buffer)
-            buffers += 1
+            self.buffers += 1
             if let ch = buffer.floatChannelData?[0] {
-                for i in 0..<Int(buffer.frameLength) { peak = max(peak, abs(ch[i])) }
+                var p = self.peak
+                for i in 0..<Int(buffer.frameLength) { p = max(p, abs(ch[i])) }
+                self.peak = p
             }
-            if buffers % 50 == 0 { log("audio : \(buffers) buffers, niveau max \(peak)") }
         }
         engine.prepare()
-        try engine.start()
+        do {
+            try engine.start()
+        } catch {
+            input.removeTap(onBus: 0)
+            throw StartError.engine("Impossible de démarrer le micro : \(error.localizedDescription)")
+        }
         isRecording = true
 
         task = recognizer.recognitionTask(with: req) { [weak self] result, error in
             guard let self else { return }
             if let result { self.latestText = result.bestTranscription.formattedString }
-            if let error { log("erreur reconnaissance : \(error)") }
+            if let error { log("erreur reconnaissance : \(error)"); self.lastError = error }
             if error != nil || (result?.isFinal ?? false) { self.complete() }
         }
     }
 
-    /// Arrête l'écoute et renvoie le texte final (ou le dernier partiel après un délai).
-    func stop(_ done: @escaping (String) -> Void) {
-        guard isRecording else { done(""); return }
+    /// Arrête l'écoute et renvoie le résultat final (ou le dernier partiel après un délai).
+    func stop(_ done: @escaping (Outcome) -> Void) {
+        guard isRecording else { return }
         isRecording = false
         finish = done
         engine.stop()
         engine.inputNode.removeTap(onBus: 0)
         request?.endAudio()
+        log("audio : \(buffers) buffers, niveau max \(peak)")
         DispatchQueue.main.asyncAfter(deadline: .now() + 2.0) { [weak self] in self?.complete() }
     }
 
@@ -348,7 +551,8 @@ final class Dictation {
             self.task?.cancel()
             self.task = nil
             self.request = nil
-            done(self.latestText.trimmingCharacters(in: .whitespacesAndNewlines))
+            done(Outcome(text: self.latestText.trimmingCharacters(in: .whitespacesAndNewlines),
+                         error: self.lastError, peak: self.peak, buffers: self.buffers))
         }
     }
 }
@@ -393,6 +597,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hotKey: HotKey!
     private let dictation = Dictation()
     private let shortcutWindow = ShortcutWindowController()
+    private let bubble = Bubble()
+    private var hotkeyProblem: Problem?
+    private var persistentProblems: [Problem] = []
+    private var healthTimer: Timer?
 
     func applicationDidFinishLaunching(_ note: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
@@ -401,22 +609,43 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         hotKey = HotKey()
         hotKey.onPress = { [weak self] in self?.startRecording() }
         hotKey.onRelease = { [weak self] in self?.stopRecording() }
-        if !hotKey.register(Settings.shortcut) && Settings.shortcut != .default {
-            // Le raccourci enregistré n'est plus disponible : on revient au défaut.
-            Settings.shortcut = .default
-            hotKey.register(.default)
+        if !hotKey.register(Settings.shortcut) {
+            let wanted = Settings.shortcut
+            if wanted != .default && hotKey.register(.default) {
+                // Le raccourci enregistré n'est plus disponible : on revient au défaut.
+                Settings.shortcut = .default
+            } else {
+                hotkeyProblem = .hotkeyTaken(wanted.label)
+            }
         }
 
         shortcutWindow.onCaptureStart = { [weak self] in self?.hotKey.unregister() }
         shortcutWindow.onCaptureCancel = { [weak self] in self?.hotKey.register(Settings.shortcut) }
         shortcutWindow.apply = { [weak self] shortcut in
             guard let self else { return false }
-            if self.hotKey.register(shortcut) { self.rebuildMenu(for: shortcut); return true }
-            return false
+            guard self.hotKey.register(shortcut) else { return false }
+            self.hotkeyProblem = nil
+            self.refreshHealth()
+            self.rebuildMenu(for: shortcut)
+            return true
         }
 
         rebuildMenu()
         requestPermissions()
+
+        // Vérifie régulièrement les autorisations, et prévient une fois au lancement si besoin.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { [weak self] in
+            guard let self else { return }
+            self.refreshHealth()
+            if let first = self.persistentProblems.first { self.showProblem(first) }
+        }
+        healthTimer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
+            self?.refreshHealth()
+        }
+
+        if CommandLine.arguments.contains("--demo-bubble") {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in self?.showProblem(.noSpeech) }
+        }
     }
 
     private func requestPermissions() {
@@ -426,43 +655,163 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         _ = AXIsProcessTrustedWithOptions(opts)
     }
 
-    private func setIcon(recording: Bool) {
-        let name = recording ? "mic.fill" : "mic"
-        let img = NSImage(systemSymbolName: name, accessibilityDescription: "JustTalk")
-        img?.isTemplate = !recording
-        statusItem.button?.image = img
-        statusItem.button?.contentTintColor = recording ? .systemRed : nil
+    // MARK: État de santé
+
+    /// Recalcule les problèmes persistants (autorisations, raccourci) et met l'icône à jour.
+    private func refreshHealth() {
+        var problems: [Problem] = []
+        if let hotkeyProblem { problems.append(hotkeyProblem) }
+        let mic = AVCaptureDevice.authorizationStatus(for: .audio)
+        if mic == .denied || mic == .restricted { problems.append(.micDenied) }
+        let speech = SFSpeechRecognizer.authorizationStatus()
+        if speech == .denied || speech == .restricted { problems.append(.speechDenied) }
+        if !AXIsProcessTrusted() { problems.append(.accessibilityMissing) }
+
+        if problems != persistentProblems {
+            log("état : \(problems.isEmpty ? "tout va bien" : problems.map(\.title).joined(separator: ", "))")
+            persistentProblems = problems
+            setIcon(recording: dictation.isRecording)
+            rebuildMenu()
+        }
     }
 
+    private func setIcon(recording: Bool) {
+        let button = statusItem.button
+        if recording {
+            button?.image = NSImage(systemSymbolName: "mic.fill", accessibilityDescription: "JustTalk")
+            button?.image?.isTemplate = false
+            button?.contentTintColor = .systemRed
+        } else if !persistentProblems.isEmpty {
+            let img = NSImage(systemSymbolName: "mic.badge.xmark", accessibilityDescription: "JustTalk : problème")
+                ?? NSImage(systemSymbolName: "exclamationmark.triangle", accessibilityDescription: "JustTalk : problème")
+            button?.image = img
+            button?.image?.isTemplate = false
+            button?.contentTintColor = .systemOrange
+        } else {
+            button?.image = NSImage(systemSymbolName: "mic", accessibilityDescription: "JustTalk")
+            button?.image?.isTemplate = true
+            button?.contentTintColor = nil
+        }
+    }
+
+    // MARK: Affichage des problèmes
+
+    private func showProblem(_ problem: Problem) {
+        log("alerte : \(problem.title) — \(problem.detail)")
+        var actions: [Bubble.Action] = []
+        switch problem {
+        case .micDenied:
+            actions.append(.init(title: "Ouvrir les réglages") { Self.openSettings("Privacy_Microphone") })
+        case .speechDenied:
+            actions.append(.init(title: "Ouvrir les réglages") { Self.openSettings("Privacy_SpeechRecognition") })
+        case .accessibilityMissing, .copiedOnly:
+            actions.append(.init(title: "Ouvrir les réglages") { Self.openSettings("Privacy_Accessibility") })
+            actions.append(.init(title: "Relancer") { Self.relaunch() })
+        case .dictationDisabled:
+            actions.append(.init(title: "Ouvrir les réglages") {
+                NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Keyboard-Settings.extension")!)
+            })
+        case .silentMic:
+            actions.append(.init(title: "Réglages Son") {
+                NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.Sound-Settings.extension")!)
+            })
+        case .hotkeyTaken:
+            actions.append(.init(title: "Changer le raccourci") { [weak self] in self?.shortcutWindow.show() })
+        case .noSpeech, .recognizerUnavailable, .failed:
+            break
+        }
+        let autoHide: TimeInterval? = actions.isEmpty ? 6 : (problem.isPersistent ? nil : 12)
+        bubble.show(problem, actions: actions, under: statusItem.button, autoHide: autoHide)
+    }
+
+    private static func openSettings(_ anchor: String) {
+        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?\(anchor)")!)
+    }
+
+    /// Relance l'appli (macOS ne prend en compte l'autorisation Accessibilité qu'au lancement).
+    private static func relaunch() {
+        let path = Bundle.main.bundlePath
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: "/bin/sh")
+        p.arguments = ["-c", "sleep 1; /usr/bin/open \"$0\"", path]
+        try? p.run()
+        NSApp.terminate(nil)
+    }
+
+    // MARK: Dictée
+
     private func startRecording() {
+        bubble.hide()
         do {
             try dictation.start()
             setIcon(recording: true)
+        } catch let error as Dictation.StartError {
+            NSSound.beep()
+            log("échec démarrage : \(error)")
+            switch error {
+            case .micDenied: showProblem(.micDenied)
+            case .speechDenied: showProblem(.speechDenied)
+            case .recognizerUnavailable(let lang): showProblem(.recognizerUnavailable(lang))
+            case .engine(let message): showProblem(.failed(message))
+            }
+            refreshHealth()
         } catch {
             NSSound.beep()
-            log("échec démarrage : \(error.localizedDescription)")
+            showProblem(.failed(error.localizedDescription))
         }
     }
 
     private func stopRecording() {
         guard dictation.isRecording else { return }
         setIcon(recording: false)
-        dictation.stop { text in
+        dictation.stop { [weak self] outcome in
+            guard let self else { return }
+            let text = outcome.text
             log("texte final : « \(text) »")
-            guard !text.isEmpty else { NSSound.beep(); return }
+            guard !text.isEmpty else {
+                NSSound.beep()
+                self.showProblem(self.diagnose(outcome))
+                return
+            }
             if !AXIsProcessTrusted() {
                 log("permission Accessibilité manquante, texte copié seulement")
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.setString(text, forType: .string)
                 NSSound.beep()
+                self.showProblem(.copiedOnly)
+                self.refreshHealth()
                 return
             }
             Paster.paste(text, submit: Settings.autoSubmit)
         }
     }
 
+    /// Explique pourquoi aucun texte n'est sorti.
+    private func diagnose(_ outcome: Dictation.Outcome) -> Problem {
+        if outcome.buffers > 0 && outcome.peak < 0.0005 { return .silentMic }
+        if let error = outcome.error as NSError? {
+            if error.domain == "kLSRErrorDomain" && error.code == 201 { return .dictationDisabled }
+            if error.domain == "kAFAssistantErrorDomain" && error.code == 1110 { return .noSpeech }
+            if error.domain == "kAFAssistantErrorDomain" && (error.code == 1700 || error.code == 1101) {
+                return .recognizerUnavailable(Settings.language)
+            }
+            return .failed("Erreur de reconnaissance : \(error.localizedDescription)")
+        }
+        return .noSpeech
+    }
+
+    // MARK: Menu
+
     private func rebuildMenu(for shortcut: Shortcut = Settings.shortcut) {
         let menu = NSMenu()
+        for problem in persistentProblems {
+            let item = NSMenuItem(title: "⚠️ \(problem.title)…", action: #selector(showProblemFromMenu(_:)), keyEquivalent: "")
+            item.representedObject = problem.title
+            item.target = self
+            menu.addItem(item)
+        }
+        if !persistentProblems.isEmpty { menu.addItem(.separator()) }
+
         let info = NSMenuItem(title: "Maintenir \(shortcut.label) pour dicter", action: nil, keyEquivalent: "")
         info.isEnabled = false
         menu.addItem(info)
@@ -488,9 +837,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let perms = NSMenuItem(title: "Ouvrir les réglages Accessibilité…", action: #selector(openAccessibility), keyEquivalent: "")
         perms.target = self
         menu.addItem(perms)
+        let logItem = NSMenuItem(title: "Afficher le journal…", action: #selector(openLog), keyEquivalent: "")
+        logItem.target = self
+        menu.addItem(logItem)
         menu.addItem(.separator())
+        menu.addItem(NSMenuItem(title: "Relancer JustTalk", action: #selector(relaunchFromMenu), keyEquivalent: ""))
+        menu.items.last?.target = self
         menu.addItem(NSMenuItem(title: "Quitter", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"))
         statusItem.menu = menu
+    }
+
+    @objc private func showProblemFromMenu(_ sender: NSMenuItem) {
+        guard let title = sender.representedObject as? String,
+              let problem = persistentProblems.first(where: { $0.title == title }) else { return }
+        // Laisse le menu se fermer avant d'afficher la bulle.
+        DispatchQueue.main.async { self.showProblem(problem) }
     }
 
     @objc private func pickLanguage(_ sender: NSMenuItem) {
@@ -508,7 +869,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc private func openAccessibility() {
-        NSWorkspace.shared.open(URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!)
+        Self.openSettings("Privacy_Accessibility")
+    }
+
+    @objc private func openLog() {
+        let url = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent("Library/Logs/JustTalk.log")
+        NSWorkspace.shared.open(url)
+    }
+
+    @objc private func relaunchFromMenu() {
+        Self.relaunch()
     }
 }
 
