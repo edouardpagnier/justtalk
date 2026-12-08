@@ -23,6 +23,10 @@ at the system level, so every text field gets it.
 
 On both platforms you can pick your own shortcut from the app's menu.
 
+Speech recognition runs **locally** with [Whisper](https://github.com/ggml-org/whisper.cpp) on both platforms:
+your voice never leaves your computer. The speech model (~150–550 MB) is downloaded once, on first launch.
+See *How it works* in [`macos/README.md`](macos/README.md#how-it-works) and [`windows/README.md`](windows/README.md#how-it-works).
+
 ## Quick start (macOS)
 
 ```bash
