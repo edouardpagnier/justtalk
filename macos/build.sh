@@ -10,12 +10,18 @@ APP=build/JustTalk.app
 rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Frameworks" "$APP/Contents/Resources"
 
-swiftc -O -swift-version 5 \
-  -target "$(uname -m)-apple-macos14.0" \
-  -F vendor -framework whisper \
-  -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
-  -framework AppKit -framework AVFoundation -framework Speech -framework Carbon \
-  Sources/main.swift -o "$APP/Contents/MacOS/JustTalk"
+# Binaire universel : Apple Silicon (arm64) + Intel (x86_64).
+OBJ=build/obj
+mkdir -p "$OBJ"
+for ARCH in arm64 x86_64; do
+  swiftc -O -swift-version 5 \
+    -target "$ARCH-apple-macos14.0" \
+    -F vendor -framework whisper \
+    -Xlinker -rpath -Xlinker @executable_path/../Frameworks \
+    -framework AppKit -framework AVFoundation -framework Speech -framework Carbon \
+    Sources/main.swift -o "$OBJ/JustTalk-$ARCH"
+done
+lipo -create "$OBJ/JustTalk-arm64" "$OBJ/JustTalk-x86_64" -output "$APP/Contents/MacOS/JustTalk"
 
 cp Info.plist "$APP/Contents/Info.plist"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
