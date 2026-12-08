@@ -18,7 +18,7 @@ at the system level, so every text field gets it.
 
 | Platform | Status | Speech engine | Default shortcut | Folder |
 |----------|--------|---------------|------------------|--------|
-| macOS 14+ | ✅ Available | Apple Speech | ⌃⌥Space | [`macos/`](macos/) |
+| macOS 14+ | ✅ Available | Whisper (local) or Apple Speech | ⌃⌥Space | [`macos/`](macos/) |
 | Windows 10/11 | 🧪 Early (untested) | Whisper (local) | Ctrl + Alt + Space | [`windows/`](windows/) |
 
 On both platforms you can pick your own shortcut from the app's menu.

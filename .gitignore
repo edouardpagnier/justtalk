@@ -1,4 +1,5 @@
 build/
 bin/
 obj/
+vendor/
 .DS_Store

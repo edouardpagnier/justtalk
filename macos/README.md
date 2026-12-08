@@ -4,7 +4,11 @@ A menu bar app: **hold ⌃⌥Space, talk, release**, and the transcribed text is
 
 ## Features
 
-- Transcription with Apple's Speech framework: no API key, nothing to download.
+- Two speech engines, switchable from the menu:
+  - **Whisper** (default): local [whisper.cpp](https://github.com/ggml-org/whisper.cpp) on the GPU via Metal.
+    Best with technical jargon and mixed French/English. The model downloads on first launch:
+    `turbo` (~550 MB, accurate) or `base` (~150 MB, fast).
+  - **Apple**: the built-in Speech framework, nothing to download.
 - Microphone icon in the menu bar (turns red while listening).
 - Menu:
   - **Change the shortcut** (click, press your combo, done)
@@ -22,7 +26,14 @@ Requires macOS 14+ and the Xcode Command Line Tools (`swiftc`).
 ./build.sh
 ```
 
+The first build downloads the official whisper.cpp framework (~65 MB, pinned and checksummed) into `vendor/`.
 The app is written to `build/JustTalk.app`.
+
+To test Whisper on an audio file without the UI:
+
+```bash
+build/JustTalk.app/Contents/MacOS/JustTalk --transcribe recording.wav
+```
 
 ## Install
 
